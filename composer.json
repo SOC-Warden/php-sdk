@@ -1,0 +1,31 @@
+{
+    "name": "soc-warden/php-sdk",
+    "description": "SOCWarden security observability SDK for PHP (framework-agnostic)",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.2",
+        "guzzlehttp/guzzle": "^7.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "suggest": {
+        "psr/http-message": "Required for setRequest() with PSR-7 requests",
+        "psr/http-server-middleware": "Required for the PSR-15 middleware"
+    },
+    "autoload": {
+        "psr-4": {
+            "SOCWarden\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SOCWarden\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit --testdox"
+    },
+    "minimum-stability": "stable"
+}
