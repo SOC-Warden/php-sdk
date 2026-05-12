@@ -52,6 +52,13 @@ class SOCWarden
             );
         }
 
+        // SSRF FIX: Reject private/reserved IP ranges and loopback addresses to prevent
+        // the SDK from being used as a proxy to scan internal infrastructure. We resolve
+        // the hostname at construction time so that http://localhost, http://127.0.0.1,
+        // http://169.254.169.254 (AWS IMDS), http://10.x.x.x, http://192.168.x.x, etc.
+        // are all rejected when the SOCWARDEN_ALLOW_PRIVATE_ENDPOINT env var is not set.
+        $this->assertEndpointIsNotPrivate($normalised);
+
         // D2 FIX: Enforce HTTPS to prevent API key transmission in cleartext.
         if ($scheme !== 'https') {
             $env = getenv('APP_ENV') ?: getenv('SOCWARDEN_ENV') ?: '';
@@ -167,6 +174,55 @@ class SOCWarden
     // -------------------------------------------------------------------------
     //  Internal
     // -------------------------------------------------------------------------
+
+    /**
+     * Reject endpoints that resolve to private/reserved/loopback IP addresses.
+     *
+     * This prevents the SDK from being weaponised as an SSRF probe against internal
+     * infrastructure (cloud IMDS at 169.254.169.254, internal services on RFC-1918
+     * ranges, or loopback). Set SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=1 only in isolated
+     * test environments where the ingestor genuinely runs on a private address.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertEndpointIsNotPrivate(string $normalised): void
+    {
+        if (getenv('SOCWARDEN_ALLOW_PRIVATE_ENDPOINT') === '1') {
+            return;
+        }
+
+        $host = (string) parse_url($normalised, PHP_URL_HOST);
+        if ($host === '') {
+            return; // already rejected by the URL validation above
+        }
+
+        // Strip IPv6 brackets: [::1] → ::1
+        $host = trim($host, '[]');
+
+        // Resolve hostname to an IP (or use the literal IP if it already is one).
+        $resolved = gethostbyname($host);
+
+        // gethostbyname returns the original string on failure; if so we cannot
+        // validate and we conservatively allow it (the connection will simply fail).
+        if ($resolved === $host && filter_var($host, FILTER_VALIDATE_IP) === false) {
+            return;
+        }
+
+        $ip = $resolved;
+
+        // Reject private RFC-1918, loopback (127/8, ::1), link-local (169.254/16),
+        // reserved (240/4), and unspecified (0.0.0.0) addresses.
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            throw new \InvalidArgumentException(
+                sprintf(
+                    '[SOCWarden] Endpoint resolves to a private or reserved IP address (%s → %s). '
+                    . 'Set SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=1 to override in test environments.',
+                    $host,
+                    $ip,
+                )
+            );
+        }
+    }
 
     private function resolveNamedArgs(
         ?string $actor,

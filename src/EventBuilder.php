@@ -30,7 +30,12 @@ class EventBuilder
     {
         $this->data['actor_id'] = $actorId;
         if ($email !== null) {
-            $this->data['actor_email'] = $email;
+            // Validate email format to match the same guard as SOCWarden::track().
+            if (filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
+                $this->data['actor_email'] = $email;
+            } else {
+                error_log('[SOCWarden] Invalid actor email format in EventBuilder::actor(), field dropped.');
+            }
         }
 
         return $this;
@@ -51,7 +56,12 @@ class EventBuilder
      */
     public function actorEmail(string $email): static
     {
-        $this->data['actor_email'] = $email;
+        // Validate email format to match the same guard as SOCWarden::track().
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
+            $this->data['actor_email'] = $email;
+        } else {
+            error_log('[SOCWarden] Invalid actor email format in EventBuilder::actorEmail(), field dropped.');
+        }
 
         return $this;
     }
@@ -61,7 +71,12 @@ class EventBuilder
      */
     public function ip(string $ip): static
     {
-        $this->data['ip'] = $ip;
+        // Validate IP format to match the same guard as SOCWarden::track().
+        if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            $this->data['ip'] = $ip;
+        } else {
+            error_log('[SOCWarden] Invalid IP address format in EventBuilder::ip(), field dropped.');
+        }
 
         return $this;
     }
@@ -108,9 +123,19 @@ class EventBuilder
      */
     public function timestamp(\DateTimeInterface|string $timestamp): static
     {
-        $this->data['timestamp'] = $timestamp instanceof \DateTimeInterface
-            ? $timestamp->format('c')
-            : $timestamp;
+        if ($timestamp instanceof \DateTimeInterface) {
+            $this->data['timestamp'] = $timestamp->format('c');
+        } else {
+            // Validate ISO 8601 string to match the same guard as SOCWarden::track().
+            $parsed = \DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $timestamp)
+                ?: \DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s\Z', $timestamp)
+                ?: false;
+            if ($parsed !== false) {
+                $this->data['timestamp'] = $timestamp;
+            } else {
+                error_log('[SOCWarden] Invalid timestamp format in EventBuilder::timestamp(), field dropped. Use ISO 8601.');
+            }
+        }
 
         return $this;
     }

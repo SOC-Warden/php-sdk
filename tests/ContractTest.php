@@ -82,9 +82,7 @@ class ContractTest extends TestCase
         }
     }
 
-    /**
-     * @dataProvider validEventTypesProvider
-     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('validEventTypesProvider')]
     public function test_contract_valid_event_types_match_ingestor_regex(string $event): void
     {
         $this->assertMatchesRegularExpression(self::EVENT_TYPE_REGEX, $event);
@@ -104,9 +102,7 @@ class ContractTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider invalidEventTypesProvider
-     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidEventTypesProvider')]
     public function test_contract_invalid_event_types_fail_ingestor_regex(string $event): void
     {
         $this->assertDoesNotMatchRegularExpression(self::EVENT_TYPE_REGEX, $event);

@@ -134,9 +134,7 @@ class SOCWardenTest extends TestCase
         $this->assertCount(2, $history);
     }
 
-    /**
-     * @dataProvider sanitizeQueryStringProvider
-     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('sanitizeQueryStringProvider')]
     public function test_sanitize_query_string(string $input, string $expected): void
     {
         $ref    = new \ReflectionClass(SOCWarden::class);
@@ -304,6 +302,45 @@ class SOCWardenTest extends TestCase
     }
 
     // -------------------------------------------------------------------------
+    //  Security: SSRF — private/reserved IP endpoint rejection
+    // -------------------------------------------------------------------------
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('privateEndpointProvider')]
+    public function test_endpoint_rejects_private_and_reserved_ips(string $endpoint): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/private or reserved IP/');
+        // Ensure the escape-hatch env var is NOT set so the SSRF guard is active.
+        putenv('SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=');
+        new SOCWarden(apiKey: 'sk_test', endpoint: $endpoint);
+    }
+
+    public static function privateEndpointProvider(): array
+    {
+        return [
+            'loopback IPv4'      => ['https://127.0.0.1/v1/events'],
+            'loopback localhost' => ['https://localhost'],
+            'link-local IMDS'   => ['https://169.254.169.254'],
+            'RFC-1918 10/8'     => ['https://10.0.0.1'],
+            'RFC-1918 172.16/12' => ['https://172.16.0.1'],
+            'RFC-1918 192.168/16' => ['https://192.168.1.1'],
+            'unspecified 0.0.0.0' => ['https://0.0.0.0'],
+        ];
+    }
+
+    public function test_endpoint_allows_private_ip_when_env_var_set(): void
+    {
+        // When SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=1 the SSRF guard is bypassed (test environments).
+        putenv('SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=1');
+        try {
+            $client = new SOCWarden(apiKey: 'sk_test', endpoint: 'https://127.0.0.1');
+            $this->assertInstanceOf(SOCWarden::class, $client);
+        } finally {
+            putenv('SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=');
+        }
+    }
+
+    // -------------------------------------------------------------------------
     //  Security: Retry-After clamped to BACKOFF_DURATION maximum
     // -------------------------------------------------------------------------
 
@@ -332,5 +369,101 @@ class SOCWardenTest extends TestCase
         // backoffUntil should be at most now + BACKOFF_DURATION (3600s)
         $this->assertLessThanOrEqual(time() + $maxBackoff + 1, $backoffValue);
         $this->assertGreaterThan(time(), $backoffValue);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Security: EventBuilder validation parity with track()
+    // -------------------------------------------------------------------------
+
+    public function test_event_builder_invalid_email_is_dropped(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->actorEmail('not-an-email')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('actor_email', $body);
+    }
+
+    public function test_event_builder_actor_with_invalid_email_is_dropped(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->actor('usr_1', 'bad-email')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame('usr_1', $body['actor_id']);
+        $this->assertArrayNotHasKey('actor_email', $body);
+    }
+
+    public function test_event_builder_valid_email_is_kept(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->actorEmail('alice@example.com')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame('alice@example.com', $body['actor_email']);
+    }
+
+    public function test_event_builder_invalid_ip_is_dropped(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->ip('not-an-ip')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('ip', $body);
+    }
+
+    public function test_event_builder_valid_ip_is_kept(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->ip('10.0.0.5')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame('10.0.0.5', $body['ip']);
+    }
+
+    public function test_event_builder_invalid_timestamp_is_dropped(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->timestamp('not-a-date')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('timestamp', $body);
+    }
+
+    public function test_event_builder_valid_timestamp_is_kept(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+
+        $client->event('auth.login.success')
+            ->timestamp('2026-03-18T10:30:00Z')
+            ->send();
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame('2026-03-18T10:30:00Z', $body['timestamp']);
     }
 }

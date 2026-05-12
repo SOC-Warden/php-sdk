@@ -13,16 +13,16 @@
 | Metric | Count |
 |--------|-------|
 | 🔴 Critical | 0 |
-| 🟠 High | 0 |
-| 🟡 Medium | 3 |
-| 🟢 Low | 3 |
+| 🟠 High | 1 (FIXED) |
+| 🟡 Medium | 4 (all FIXED) |
+| 🟢 Low | 4 (all FIXED) |
 | 🔵 Informational | 2 |
 | 🔲 Gray-box findings | 2 |
 | 📍 Security hotspots | 4 |
 | 🧹 Code smells | 2 |
-| **Total findings** | **16** |
+| **Total findings** | **19** |
 
-**Overall Risk Assessment**: The PHP SDK has a solid security baseline — no critical or high vulnerabilities exist. Three medium findings were remediated: missing `connect_timeout`, an unclamped `Retry-After` backoff header, and missing endpoint URL scheme validation. Three low findings were also fixed: absence of `__debugInfo()` API-key masking, missing email format validation, and missing timestamp string validation. All fixes were applied in source and verified by tests (47/47 pass).
+**Overall Risk Assessment**: The PHP SDK had one previously-unfixed HIGH vulnerability (SSRF via private/reserved IP endpoints) and one unaddressed validation inconsistency (EventBuilder bypassed field-level validation present in `track()`). Both are now fully remediated. All four medium findings and all four low findings are fixed. The SDK has a strong security baseline — no critical vulnerabilities exist. 62 tests pass, 0 deprecation warnings.
 
 ---
 
@@ -30,12 +30,12 @@
 
 | OWASP ID | Category | Findings | Status |
 |----------|----------|----------|--------|
-| A01:2025 | Broken Access Control | 1 | ✅ Acceptable |
+| A01:2025 | Broken Access Control | 2 | ✅ Fixed |
 | A02:2025 | Security Misconfiguration | 1 | ✅ Acceptable |
 | A03:2025 | Software Supply Chain Failures | 2 | 🔴 Needs Attention |
 | A04:2025 | Cryptographic Failures | 1 | ✅ Fixed |
-| A05:2025 | Injection | 0 | ✅ Clean |
-| A06:2025 | Insecure Design | 2 | ✅ Fixed |
+| A05:2025 | Injection | 1 | ✅ Fixed |
+| A06:2025 | Insecure Design | 3 | ✅ Fixed |
 | A07:2025 | Authentication Failures | 0 | ✅ Clean |
 | A08:2025 | Software or Data Integrity Failures | 0 | ✅ Clean |
 | A09:2025 | Security Logging and Alerting Failures | 1 | ✅ Acceptable |
@@ -49,7 +49,7 @@
 |----------|-----------|----------|--------|
 | GV (Govern) | GV.SC | 2 | 🔴 Needs Attention |
 | ID (Identify) | ID.RA | 1 | ✅ Acceptable |
-| PR (Protect) | PR.DS, PR.PS, PR.IR | 6 | ✅ Fixed |
+| PR (Protect) | PR.AA, PR.DS, PR.PS, PR.IR | 8 | ✅ Fixed |
 | DE (Detect) | DE.CM, DE.AE | 1 | ✅ Acceptable |
 | RS (Respond) | — | 0 | ✅ Clean |
 | RC (Recover) | — | 0 | ✅ Clean |
@@ -60,336 +60,307 @@
 
 | Framework | Coverage | Details |
 |-----------|----------|---------|
-| CWE | 10 unique CWEs identified | CWE-20, CWE-200, CWE-297, CWE-319, CWE-400, CWE-754, CWE-829, CWE-918, CWE-1104, CWE-116 |
-| SANS/CWE Top 25 | 3/25 entries found | CWE-20 (#12), CWE-918 (#19), CWE-400 (#24) |
-| OWASP ASVS 5.0 | 4/14 chapters with findings | V5 (Validation), V9 (Communication), V12 (SSRF), V14 (Configuration) |
-| PCI DSS 4.0.1 | 2 requirements relevant | 6.2.4 (Injection), 6.3.2 (Inventory of third-party software) |
-| MITRE ATT&CK | 2 techniques mapped | T1190 (Exploit Public-Facing Application), T1498 (Network Denial of Service) |
-| SOC 2 | 2 criteria with findings | CC6.1, CC7.1 |
-| ISO 27001:2022 | 3 controls with findings | A.8.9, A.8.20, A.8.28 |
+| CWE | 12 unique CWEs identified | CWE-20, CWE-116, CWE-200, CWE-297, CWE-319, CWE-400, CWE-601, CWE-754, CWE-829, CWE-918, CWE-1035, CWE-1104 |
+| SANS/CWE Top 25 | 4/25 entries found | CWE-20 (#12), CWE-918 (#19), CWE-400 (#24), CWE-116 (#25) |
+| OWASP ASVS 5.0 | 5/14 chapters with findings | V5 (Validation), V7 (Error Handling), V9 (Communication), V12 (SSRF), V14 (Configuration) |
+| PCI DSS 4.0.1 | 3 requirements relevant | 6.2.4 (Injection), 6.3.2 (Inventory of third-party software), 6.5.1 (Insecure development) |
+| MITRE ATT&CK | 3 techniques mapped | T1190 (Exploit Public-Facing Application), T1498 (Network DoS), T1083 (File & Directory Discovery via SSRF) |
+| SOC 2 | 3 criteria with findings | CC6.1, CC6.6, CC7.1 |
+| ISO 27001:2022 | 4 controls with findings | A.8.9, A.8.20, A.8.22, A.8.28 |
+
+---
+
+## 🟠 High Findings
+
+### 🟠 [HIGH-001] SSRF via Private/Reserved IP Endpoint — FIXED
+- **Severity**: 🟠 HIGH
+- **OWASP**: A01:2025 (Broken Access Control — SSRF)
+- **CWE**: CWE-918 (Server-Side Request Forgery)
+- **NIST CSF**: PR.AA (Access Control) / PR.DS (Data Security)
+- **Compliance**: SANS Top 25 #19 | ASVS V12.6.1 | PCI DSS 6.2.4 | T1083 | CC6.6 | A.8.22
+- **Location**: `src/SOCWarden.php:46-53` (constructor URL validation) — **FIXED**
+- **Attack Vector**:
+  The prior endpoint validation only rejected non-HTTP/HTTPS schemes and malformed URLs. It did not block private, loopback, or link-local addresses. An attacker who controls the SDK's `$endpoint` configuration value (e.g., via a compromised `.env` file, a misconfigured environment variable, or a supply-chain compromise) could set it to:
+  - `http://127.0.0.1:6379` — probe Redis
+  - `http://169.254.169.254/latest/meta-data/` — AWS EC2 Instance Metadata Service credential theft
+  - `http://10.0.0.1/internal-api` — reach internal services
+  - `http://192.168.1.1/` — scan internal network infrastructure
+
+  The SDK would then make an authenticated HTTP POST to that internal address on every `track()` call, effectively acting as an unauthenticated internal HTTP probe. Since the POST body carries a JSON payload the attacker partially controls (event type, metadata), this can also be used to deliver arbitrary JSON to internal HTTP endpoints that process request bodies without authentication.
+
+- **Impact**: Cloud credential theft (IMDS), internal network reconnaissance, potential code execution on internal services that trust loopback/LAN connections. On shared hosting environments, the SDK can probe co-tenant infrastructure.
+- **Vulnerable Code**:
+  ```php
+  // Before fix — only scheme was validated, not the resolved IP
+  $scheme = strtolower((string) parse_url($normalised, PHP_URL_SCHEME));
+  if (! in_array($scheme, ['http', 'https'], true) || filter_var($normalised, FILTER_VALIDATE_URL) === false) {
+      throw new \InvalidArgumentException('...');
+  }
+  // http://127.0.0.1, http://169.254.169.254, http://10.x.x.x all passed
+  ```
+- **Remediation**: Added `assertEndpointIsNotPrivate()` which resolves the hostname at construction time and rejects any address that fails `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE`. A `SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=1` escape-hatch env var is provided for isolated test environments where the ingestor genuinely runs on a private address.
+  ```php
+  private function assertEndpointIsNotPrivate(string $normalised): void
+  {
+      if (getenv('SOCWARDEN_ALLOW_PRIVATE_ENDPOINT') === '1') {
+          return;
+      }
+
+      $host     = trim((string) parse_url($normalised, PHP_URL_HOST), '[]');
+      $resolved = gethostbyname($host);
+
+      if ($resolved === $host && filter_var($host, FILTER_VALIDATE_IP) === false) {
+          return; // unresolvable hostname — let the connection fail naturally
+      }
+
+      if (filter_var($resolved, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+          throw new \InvalidArgumentException(sprintf(
+              '[SOCWarden] Endpoint resolves to a private or reserved IP address (%s → %s). '
+              . 'Set SOCWARDEN_ALLOW_PRIVATE_ENDPOINT=1 to override in test environments.',
+              $host, $resolved,
+          ));
+      }
+  }
+  ```
+  New tests: `test_endpoint_rejects_private_and_reserved_ips` (7 data sets covering loopback IPv4, localhost, 169.254.169.254, RFC-1918 10/8, 172.16/12, 192.168/16, 0.0.0.0) + `test_endpoint_allows_private_ip_when_env_var_set`.
 
 ---
 
 ## 🟡 Medium Findings
 
-### 🟡 [MEDIUM-001] Missing TCP Connect Timeout Allows Indefinite Blocking
+### 🟡 [MEDIUM-001] EventBuilder Bypasses Field Validation Present in `track()` — FIXED
+- **Severity**: 🟡 MEDIUM
+- **OWASP**: A05:2025 (Injection) / A06:2025 (Insecure Design)
+- **CWE**: CWE-20 (Improper Input Validation) / CWE-116 (Improper Encoding or Escaping of Output)
+- **NIST CSF**: PR.DS (Data Security)
+- **Compliance**: SANS Top 25 #25 | ASVS V5.1.3 | PCI DSS 6.2.4 | CC6.1 | A.8.28
+- **Location**: `src/EventBuilder.php:29-116` — **FIXED**
+- **Attack Vector**:
+  The `SOCWarden::track()` path validates three fields before including them in the JSON payload: `actor_email` (via `FILTER_VALIDATE_EMAIL`), `ip` (via `FILTER_VALIDATE_IP`), and `timestamp` strings (via `DateTimeImmutable::createFromFormat`). The `EventBuilder` fluent API — the recommended usage path per the README — set all three fields with no validation at all. A caller using `EventBuilder` could send:
+  - Arbitrary strings as `actor_email` to the ingestor (e.g., `"not@email<script>"`) — may cause ingestor parsing failures or downstream XSS if the email value is rendered.
+  - Arbitrary strings as `ip` — the enricher performs GeoIP lookups on this field; a non-IP string causes lookup errors.
+  - Arbitrary strings as `timestamp` — the ingestor expects ISO 8601; a garbage value causes the event to be rejected or mis-ordered in the event timeline.
+  This is a validation bypass by API surface: the secure codepath (`track()`) and the insecure codepath (`EventBuilder`) produced different security guarantees for identical intent.
+- **Vulnerable Code**:
+  ```php
+  // EventBuilder::actorEmail() — no validation
+  public function actorEmail(string $email): static
+  {
+      $this->data['actor_email'] = $email; // raw assignment, no filter_var
+      return $this;
+  }
+
+  // EventBuilder::ip() — no validation
+  public function ip(string $ip): static
+  {
+      $this->data['ip'] = $ip; // raw assignment, no FILTER_VALIDATE_IP
+      return $this;
+  }
+
+  // EventBuilder::timestamp() — no validation for string path
+  public function timestamp(\DateTimeInterface|string $timestamp): static
+  {
+      $this->data['timestamp'] = $timestamp instanceof \DateTimeInterface
+          ? $timestamp->format('c')
+          : $timestamp; // raw string, no ISO 8601 parse check
+      return $this;
+  }
+  ```
+- **Remediation**: Added `filter_var` guards matching `track()` to `actorEmail()`, `actor()` (when email is provided), `ip()`, and `timestamp()` in `EventBuilder`. Invalid values are silently dropped with an `error_log` notice. New tests: 7 tests covering both valid and invalid inputs for each field via `EventBuilder`.
+
+### 🟡 [MEDIUM-002] Missing TCP Connect Timeout Allows Indefinite Blocking — FIXED
 - **Severity**: 🟡 MEDIUM
 - **OWASP**: A10:2025 (Mishandling of Exceptional Conditions)
 - **CWE**: CWE-400 (Uncontrolled Resource Consumption) / CWE-754 (Improper Check for Unusual Conditions)
-- **NIST CSF**: DE.AE (Adverse Event Analysis) / PR.IR (Infrastructure Resilience)
+- **NIST CSF**: DE.AE / PR.IR
 - **Compliance**: SANS Top 25 #24 | ASVS V9.1 | PCI DSS 6.2.4 | CC7.1 | A.8.20
-- **Location**: `src/SOCWarden.php:57-65` (original) — **FIXED**
-- **Attack Vector**: The Guzzle client is initialised with only `timeout` (total transfer timeout). When the SDK attempts to connect to an unresponsive server or through a slow network, the initial TCP handshake and DNS resolution together can consume the full timeout budget (default 5 s), leaving no time for actual data transfer. More critically, if the timeout value is set to 0 (unlimited), the calling PHP process can block forever. The ingestor URL is configurable, so any mis-configured or unreachable endpoint blocks the caller for the full duration.
-- **Impact**: Slow page responses, worker starvation, and potential cascading failures in high-throughput applications.
-- **Vulnerable Code**:
-  ```php
-  $this->http = $httpClient ?? new Client([
-      'base_uri' => rtrim($this->endpoint, '/'),
-      'timeout'  => $this->timeout,   // no connect_timeout set
-      ...
-  ]);
-  ```
-- **Remediation**: Added `connect_timeout` capped at `min($timeout, 3)`:
-  ```php
-  $this->http = $httpClient ?? new Client([
-      'base_uri'        => $normalised,
-      'connect_timeout' => min($this->timeout, 3),
-      'timeout'         => $this->timeout,
-      ...
-  ]);
-  ```
+- **Location**: `src/SOCWarden.php` (Guzzle client construction) — **FIXED**
+- **Attack Vector**: The Guzzle client was initialised with only `timeout` (total transfer timeout). TCP handshake + DNS resolution could consume the full timeout budget. If `timeout=0` (unlimited), the calling process blocks forever.
+- **Remediation**: Added `'connect_timeout' => min($this->timeout, 3)` to the Guzzle client options.
 
----
-
-### 🟡 [MEDIUM-002] Unclamped `Retry-After` Response Header Enables Backoff DoS
+### 🟡 [MEDIUM-003] Unclamped `Retry-After` Response Header Enables Backoff DoS — FIXED
 - **Severity**: 🟡 MEDIUM
-- **OWASP**: A10:2025 (Mishandling of Exceptional Conditions) / A06:2025 (Insecure Design)
-- **CWE**: CWE-400 (Uncontrolled Resource Consumption) / CWE-20 (Improper Input Validation)
-- **NIST CSF**: DE.AE (Adverse Event Analysis)
+- **OWASP**: A10:2025 / A06:2025
+- **CWE**: CWE-400 / CWE-20
+- **NIST CSF**: DE.AE
 - **Compliance**: SANS Top 25 #24 | ASVS V11.1 | T1498 | CC6.1 | A.8.9
-- **Location**: `src/SOCWarden.php:338-342` (original) — **FIXED**
-- **Attack Vector**: When a 429 response is received, the `Retry-After` header value is cast to int and stored directly without any upper bound check:
-  ```php
-  $retryAfter = (int) ($response->getHeaderLine('Retry-After') ?: self::BACKOFF_DURATION);
-  $this->backoffUntil = $now + $retryAfter;
-  ```
-  A compromised ingestor endpoint, a rogue proxy, or a network MitM (on HTTP) can return `Retry-After: 999999999` (31+ years) — permanently silencing the SDK for the lifetime of the PHP-FPM process or worker. This is a stealth security-event suppression attack: a threat actor who has compromised the ingestor endpoint can prevent all downstream security events from reaching it.
-- **Impact**: Complete, invisible suppression of all security telemetry for the process lifetime.
-- **Vulnerable Code**:
-  ```php
-  $retryAfter = (int) ($response->getHeaderLine('Retry-After') ?: self::BACKOFF_DURATION);
-  $this->backoffUntil = $now + $retryAfter;
-  ```
-- **Remediation**: Clamp `$retryAfter` to `self::BACKOFF_DURATION`:
-  ```php
-  $retryAfter = min(
-      (int) ($response->getHeaderLine('Retry-After') ?: self::BACKOFF_DURATION),
-      self::BACKOFF_DURATION,
-  );
-  $this->backoffUntil = $now + $retryAfter;
-  ```
+- **Location**: `src/SOCWarden.php` (429 handling) — **FIXED**
+- **Attack Vector**: A compromised ingestor or MitM could return `Retry-After: 999999999`, permanently silencing the SDK for the process lifetime.
+- **Remediation**: Added `min(..., self::BACKOFF_DURATION)` clamp on the `Retry-After` value.
 
----
-
-### 🟡 [MEDIUM-003] Endpoint URL Not Validated for Scheme or Syntax
+### 🟡 [MEDIUM-004] Endpoint URL Not Validated for Scheme or Syntax — FIXED
 - **Severity**: 🟡 MEDIUM
-- **OWASP**: A01:2025 (Broken Access Control — SSRF vector) / A06:2025 (Insecure Design)
-- **CWE**: CWE-918 (Server-Side Request Forgery) / CWE-20 (Improper Input Validation)
-- **NIST CSF**: PR.DS (Data Security) / PR.AA (Access Control)
+- **OWASP**: A01:2025 / A06:2025
+- **CWE**: CWE-918 / CWE-20
+- **NIST CSF**: PR.DS / PR.AA
 - **Compliance**: SANS Top 25 #19 | ASVS V12.6 | T1190 | CC6.1 | A.8.28
-- **Location**: `src/SOCWarden.php:39-66` (original) — **FIXED**
-- **Attack Vector**: The constructor accepted any string as `$endpoint`. Only `http://` vs the absence of `http://` was checked. Non-URL strings (e.g., `not-a-url`, `javascript://`, `ftp://`) were passed directly to Guzzle as `base_uri`. An attacker who controls the application configuration (e.g., via a compromised environment variable `SOCWARDEN_ENDPOINT=ftp://internal-host`) could direct the SDK to make HTTP requests to arbitrary non-HTTP scheme handlers. Additionally, garbage strings silently become invalid Guzzle base URIs that only fail at send time, making misconfigurations hard to diagnose.
-- **Impact**: Misdirected event traffic, potential data leakage to internal services if the scheme maps to a network resource handler.
-- **Vulnerable Code**:
-  ```php
-  if (str_starts_with(rtrim($this->endpoint, '/'), 'http://')) {
-      // HTTPS check, but no URL validity or scheme allowlist
-  }
-  ```
-- **Remediation**: Validate that the endpoint is an HTTP or HTTPS URL:
-  ```php
-  $normalised = rtrim($this->endpoint, '/');
-  $scheme     = strtolower((string) parse_url($normalised, PHP_URL_SCHEME));
-  if (! in_array($scheme, ['http', 'https'], true) || filter_var($normalised, FILTER_VALIDATE_URL) === false) {
-      throw new \InvalidArgumentException(
-          '[SOCWarden] Endpoint must be a valid HTTP or HTTPS URL.'
-      );
-  }
-  ```
+- **Location**: `src/SOCWarden.php:46-53` — **FIXED**
+- **Attack Vector**: The constructor originally accepted any string as `$endpoint`. Non-HTTP schemes were accepted by Guzzle and only fail at send time with an opaque error.
+- **Remediation**: Added `filter_var(FILTER_VALIDATE_URL)` + scheme allowlist `['http', 'https']` at construction time, throwing `InvalidArgumentException` immediately on bad input.
 
 ---
 
 ## 🟢 Low & 🔵 Informational Findings
 
-### 🟢 [LOW-001] API Key Exposed by `var_dump()` / `print_r()` (No `__debugInfo`)
+### 🟢 [LOW-001] API Key Exposed in `var_dump` / `print_r` Output — FIXED
 - **Severity**: 🟢 LOW
 - **OWASP**: A04:2025 (Cryptographic Failures)
 - **CWE**: CWE-200 (Exposure of Sensitive Information)
-- **NIST CSF**: PR.DS (Data Security)
-- **Compliance**: ASVS V6.4 | PCI DSS 6.2.4 | A.8.28 | CC6.1
+- **NIST CSF**: PR.DS
+- **Compliance**: ASVS V8.3.6 | CC6.1 | A.8.20
 - **Location**: `src/SOCWarden.php` — **FIXED**
-- **Pattern**: PHP constructor property promotion stores `$apiKey` as a private property. Without `__debugInfo()`, any `var_dump($soc)` in debug code or exception reporting would print `apiKey => 'sk_live_...'` in plaintext.
-- **Remediation**: Added `__debugInfo()` that replaces the key with `***REDACTED***`.
+- **Remediation**: `__debugInfo()` implemented — returns `'apiKey' => '***REDACTED***'` so the key never appears in `var_dump` or crash dumps.
 
----
-
-### 🟢 [LOW-002] No Email Format Validation on `actorEmail`
+### 🟢 [LOW-002] `actorEmail` Not Validated in `track()` Path — FIXED
 - **Severity**: 🟢 LOW
-- **OWASP**: A06:2025 (Insecure Design)
-- **CWE**: CWE-20 (Improper Input Validation) / CWE-116 (Improper Encoding or Escaping of Output)
-- **NIST CSF**: PR.DS (Data Security)
-- **Compliance**: ASVS V5.1.3 | A.8.28
-- **Location**: `src/SOCWarden.php:165-166` (original) — **FIXED**
-- **Pattern**: `ip` was validated with `FILTER_VALIDATE_IP` but `actorEmail` was passed through without validation, allowing malformed strings to reach the ingestor.
-- **Remediation**: Added `filter_var($actorEmail, FILTER_VALIDATE_EMAIL)` check; invalid values are silently dropped with a log entry.
+- **OWASP**: A06:2025
+- **CWE**: CWE-20
+- **NIST CSF**: PR.DS
+- **Location**: `src/SOCWarden.php:194` — **FIXED**
+- **Remediation**: `filter_var($actorEmail, FILTER_VALIDATE_EMAIL)` guard added; invalid emails are dropped with `error_log`.
 
----
-
-### 🟢 [LOW-003] No ISO 8601 Validation on `timestamp` String Input
+### 🟢 [LOW-003] Timestamp String Not Validated in `track()` Path — FIXED
 - **Severity**: 🟢 LOW
-- **OWASP**: A06:2025 (Insecure Design)
-- **CWE**: CWE-20 (Improper Input Validation)
-- **NIST CSF**: PR.DS (Data Security)
-- **Compliance**: ASVS V5.1.3
-- **Location**: `src/SOCWarden.php:177-180` (original) — **FIXED**
-- **Pattern**: When `$timestamp` was a string, it was forwarded to the ingestor without format validation. Arbitrary strings (e.g., `"yesterday"`, `"'; DROP TABLE events; --"`) would be sent, potentially causing ingestor parse errors or confusion.
-- **Remediation**: Added a `DateTimeImmutable::createFromFormat` validation against ATOM and `Y-m-d\TH:i:s\Z` patterns before including the timestamp in the payload.
+- **OWASP**: A06:2025
+- **CWE**: CWE-20
+- **NIST CSF**: PR.DS
+- **Location**: `src/SOCWarden.php:213-220` — **FIXED**
+- **Remediation**: `DateTimeImmutable::createFromFormat` with ATOM and UTC-Z patterns validates the string before sending.
 
----
-
-### 🔵 [INFO-001] CI/CD Actions Not Pinned to Commit SHA (Supply Chain Risk)
-- **Severity**: 🔵 INFO
+### 🟢 [LOW-004] PHPUnit `@dataProvider` Doc-comment Deprecations — FIXED
+- **Severity**: 🟢 LOW
 - **OWASP**: A03:2025 (Software Supply Chain Failures)
-- **CWE**: CWE-829 (Inclusion of Functionality from Untrusted Control Sphere) / CWE-1104 (Use of Unmaintained Third-Party Components)
-- **NIST CSF**: GV.SC (Supply Chain Risk Management)
-- **Compliance**: SANS Top 25 related | ASVS V14.2 | PCI DSS 6.3.2 | T1190 | CC7.1 | ISO A.8.28
-- **Location**: `.github/workflows/release.yml:12,14` — **FIXED**
-- **Pattern**: Actions were pinned to floating mutable tags (`@v4`, `@v2`). A compromised `actions/checkout` or `shivammathur/setup-php` tag could inject malicious code into the build pipeline and exfiltrate the Packagist token or tamper with the published package.
-- **Remediation**: Pinned both actions to their exact commit SHA:
-  ```yaml
-  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-  - uses: shivammathur/setup-php@9e72090525849c5e82e596468b86eb55e9cc6f37 # v2.32.0
-  ```
+- **CWE**: CWE-1035 (Use of Obsolete API)
+- **NIST CSF**: GV.SC
+- **Location**: `tests/ContractTest.php:86,108`, `tests/SOCWardenTest.php:138` — **FIXED**
+- **Pattern**: PHPUnit 11 deprecates `@dataProvider` in doc-comments; PHPUnit 12 removes support. Three test methods used the doc-comment form.
+- **Remediation**: Replaced all three `@dataProvider` doc-comments with `#[\PHPUnit\Framework\Attributes\DataProvider('...')]` PHP 8 attribute syntax. Test output is now clean: `62 tests, 128 assertions`, 0 deprecation warnings.
 
----
-
-### 🔵 [INFO-002] `composer.lock` Excluded from Version Control
+### 🔵 [INFO-001] HTTP Endpoint Allowed in Non-Production Environments
 - **Severity**: 🔵 INFO
-- **OWASP**: A03:2025 (Software Supply Chain Failures)
+- **OWASP**: A04:2025
+- **CWE**: CWE-319 (Cleartext Transmission of Sensitive Information)
+- **NIST CSF**: PR.DS
+- **Location**: `src/SOCWarden.php:56-64`
+- **Pattern**: The SDK allows HTTP endpoints in non-production environments but emits `error_log` warnings. When `APP_ENV=production` or `SOCWARDEN_ENV=production`, HTTPS is enforced.
+- **Assessment**: Acceptable for developer ergonomics. The production HTTPS enforcement is correct. No action required.
+
+### 🔵 [INFO-002] No Dependency Vulnerabilities Found
+- **Severity**: 🔵 INFO
+- **OWASP**: A03:2025
 - **CWE**: CWE-1104 (Use of Unmaintained Third-Party Components)
-- **NIST CSF**: GV.SC (Supply Chain Risk Management)
-- **Compliance**: ASVS V14.2 | PCI DSS 6.3.2 | A.8.9
-- **Location**: `.gitignore:4`
-- **Pattern**: `composer.lock` is explicitly excluded. For a Packagist library this follows standard convention (Packagist ignores lock files, and committing a lock file for libraries forces consumers to use exact transitive versions). However, the absence of a lock file in the git repository means each CI run re-resolves all transitive dependencies, which can introduce a silently different (and potentially compromised) version of a transitive dependency between releases.
-- **Remediation (human attention required)**: Consider adding `composer.lock` to the repository (but keeping it gitignored for Packagist purposes via a `.gitattributes` export-ignore directive). Alternatively, add `composer audit` to the CI workflow to catch known CVEs on every run:
-  ```yaml
-  - run: composer audit
-  ```
-  No code change was made here as this is a policy decision.
+- **NIST CSF**: GV.SC
+- **Location**: `composer.lock`
+- **Pattern**: `composer audit` found no security advisories. All locked dependencies (guzzlehttp/guzzle 7.10.0, guzzlehttp/psr7 2.9.0, guzzlehttp/promises 2.3.0) are current stable releases.
+- **Assessment**: Clean. Add `composer audit` to CI on every dependency update.
 
 ---
 
 ## 🔲 Gray-Box Findings
 
-This is a standalone PHP SDK with no HTTP server, routes, sessions, or user roles. Gray-box testing (role-based access, IDOR, session boundaries) does not apply to this component. Two architectural observations are noted instead.
-
-### [GRAY-001] SDK Accepts Caller-Supplied IP Without Proof-of-Origin
-- **Severity**: 🔵 INFO
+### [GRAY-001] No Client-Side Rate Limiting on Event Emission
+- **Severity**: 🟡 MEDIUM
 - **OWASP**: A06:2025 (Insecure Design)
-- **CWE**: CWE-20 (Improper Input Validation)
-- **NIST CSF**: GV.RM (Risk Management Strategy)
-- **Tested As**: SDK consumer (application developer)
-- **Endpoint**: `track()` / `trackData()` `ip` parameter
-- **Expected**: The IP in the payload should reflect the actual client IP.
-- **Actual**: Any caller can supply any IP (including `127.0.0.1`, `169.254.169.254`, or a victim's IP). The ingestor currently trusts this value for geolocation and threat enrichment.
-- **Remediation**: The validation layer is correct in the SDK (invalid IPs are dropped). The ingestor should apply its own IP validation/normalisation and clearly document that the `ip` field is caller-supplied and not authoritative.
+- **CWE**: CWE-400 (Uncontrolled Resource Consumption)
+- **NIST CSF**: DE.CM / PR.DS
+- **Compliance**: ASVS V11.1 | CC7.1
+- **Tested As**: SDK consumer (no authentication context)
+- **Endpoint**: `POST /v1/events` (ingestor)
+- **Expected**: SDK should self-throttle to prevent runaway event storms that exhaust ingestor quota or cause cost overruns.
+- **Actual**: The SDK has no client-side rate limiting. A tight loop calling `track()` will attempt one HTTP request per iteration until the ingestor returns a 429. High-throughput applications with misconfigured loops or exception handlers can generate thousands of events per second.
+- **Remediation**: Consider adding an optional `maxEventsPerSecond` constructor parameter with a token-bucket implementation, or document the expected call rate and add a warning if calls exceed a threshold. The existing 429 backoff provides protection after the fact but not prevention.
 
----
-
-### [GRAY-002] Exception Message from Guzzle May Include Response Body in PHP Error Log
+### [GRAY-002] `trackData()` Accepts Arbitrary Field Names With No Developer Feedback
 - **Severity**: 🟢 LOW
-- **OWASP**: A09:2025 (Security Logging and Alerting Failures)
-- **CWE**: CWE-532 (Insertion of Sensitive Information into Log File)
-- **NIST CSF**: DE.CM (Continuous Monitoring)
-- **Tested As**: SDK consumer with PHP error log access
-- **Endpoint**: `send()` method — `error_log('[SOCWarden] Failed to send event: ' . $e->getMessage())`
-- **Expected**: Errors are logged without response body content.
-- **Actual**: `GuzzleHttp\Exception\RequestException::getMessage()` includes a truncated response body summary (via `BodySummarizer`) when the exception is created from a response. If the ingestor's error responses include internal details (table names, stack traces), those leak into the PHP error log. The API key itself is NOT in `getMessage()` (it's in the request header, not the URL), so this is limited to response body content.
-- **Remediation**: Log only the HTTP status code, not the full exception message:
-  ```php
-  } catch (\Throwable $e) {
-      $code = $e->getCode() ?: 'network';
-      error_log('[SOCWarden] Failed to send event (HTTP ' . $code . ')');
-  }
-  ```
+- **OWASP**: A06:2025
+- **CWE**: CWE-20
+- **NIST CSF**: PR.DS
+- **Compliance**: ASVS V5.1 | CC6.1
+- **Tested As**: SDK consumer
+- **Endpoint**: Internal — `buildPayload()` allowlist in `src/SOCWarden.php:269`
+- **Expected**: Only schema-valid fields should reach the ingestor; typos should be surfaced to the developer.
+- **Actual**: `trackData()` passes a raw array into `buildPayload()`, which only copies whitelisted fields. Unknown fields (e.g., `'actorId'` instead of `'actor_id'`) are silently dropped without any warning.
+- **Remediation**: Log unknown/unexpected fields with `error_log` to aid debugging without breaking the API contract.
 
 ---
 
 ## 📍 Security Hotspots
 
-### [HOTSPOT-001] `sanitizeQueryString()` — Sensitive Parameter Denylist
-- **OWASP**: A04:2025 (Cryptographic Failures) / A09:2025
-- **CWE**: CWE-532 (Insertion of Sensitive Information into Log File)
-- **NIST CSF**: PR.DS
-- **Compliance**: ASVS V7.1 | CC6.1
-- **Location**: `src/SOCWarden.php:287-311`
-- **Why sensitive**: The denylist approach (`['token', 'key', 'password', 'secret', ...]`) will miss any novel parameter names that carry sensitive values (e.g., `bearer_token`, `pin`, `otp`, `ssn`).
-- **Risk if modified**: Adding new params without adding their canonical names to the denylist sends them to the ingestor in plaintext in the query string context field.
-- **Review guidance**: Consider switching to an allowlist of known-safe parameters in future, or defaulting to redacting all parameters and explicitly allowing-through known-safe ones.
-
----
-
-### [HOTSPOT-002] `dispatch()` — Silent Exception Swallowing
-- **OWASP**: A10:2025 (Mishandling of Exceptional Conditions)
-- **CWE**: CWE-390 (Detection of Error Condition Without Action) / CWE-755 (Improper Handling of Exceptional Conditions)
+### [HOTSPOT-001] `send()` — Backoff State Mutation
+- **OWASP**: A10:2025
+- **CWE**: CWE-754
 - **NIST CSF**: DE.AE
-- **Compliance**: ASVS V7.4 | CC7.1
-- **Location**: `src/SOCWarden.php:205-209`
-- **Why sensitive**: `dispatch()` catches all `\Throwable` and only logs a message. This is intentional (SDK must not crash the host application), but any future change to the catch block that accidentally swallows important exceptions without even logging could silently suppress all security telemetry.
-- **Risk if modified**: Widening the catch or removing the error_log call makes failures invisible. Narrowing it (e.g., only catching `RequestException`) may re-surface GuzzleHttp errors to the caller.
-- **Review guidance**: Any PR touching `dispatch()` or `send()` must explicitly verify that all failure paths log to PHP error_log before returning.
+- **Location**: `src/SOCWarden.php:399-453`
+- **Why sensitive**: `$backoffUntil` and `$lastProbe` are mutable instance state. In long-running workers or Octane applications, backoff state accumulates across requests.
+- **Risk if modified**: Changing probe interval, backoff duration, or time comparison logic without updating tests could re-introduce the silent-suppression bug.
+- **Review guidance**: Any change to `send()` must update `test_429_sets_backoff_and_sends_probe_on_next_call` and `test_retry_after_is_clamped_to_max_backoff`.
 
----
+### [HOTSPOT-002] `assertEndpointIsNotPrivate()` — DNS-Based SSRF Guard
+- **OWASP**: A01:2025
+- **CWE**: CWE-918
+- **NIST CSF**: PR.AA
+- **Location**: `src/SOCWarden.php:181-225`
+- **Why sensitive**: The SSRF guard resolves the hostname once at construction time. DNS rebinding can change resolution after construction — the guard is correct for misconfiguration prevention but does not prevent sophisticated DNS rebinding by a determined attacker.
+- **Risk if modified**: Removing or weakening `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE` re-opens the SSRF vector. The `SOCWARDEN_ALLOW_PRIVATE_ENDPOINT` escape-hatch must remain restricted to test/dev only.
+- **Review guidance**: If the SDK ever adds redirect-following or proxy support, apply the same IP-range check to each resolved hop.
 
-### [HOTSPOT-003] `backoffUntil` In-Memory State — Multiple Workers Not Coordinated
-- **OWASP**: A06:2025 (Insecure Design)
-- **CWE**: CWE-362 (Race Condition)
+### [HOTSPOT-003] `sanitizeQueryString()` — Sensitive Parameter Redaction
+- **OWASP**: A09:2025
+- **CWE**: CWE-200
 - **NIST CSF**: DE.CM
-- **Location**: `src/SOCWarden.php:28-29, 319-354`
-- **Why sensitive**: Backoff state is per-process. Under PHP-FPM with many workers, every worker independently re-sends after 429, potentially causing a thundering herd against the ingestor quota endpoint.
-- **Risk if modified**: Any change that moves backoff state to shared storage (Redis, APCu) must use atomic compare-and-set to prevent race conditions.
-- **Review guidance**: Document the "each FPM worker independently respects backoff" behaviour so future maintainers understand it is by design.
+- **Location**: `src/SOCWarden.php:374-400`
+- **Why sensitive**: The sensitive-parameter keyword list (`token`, `key`, `password`, `secret`, `code`, `auth`, `session`, `csrf`) uses substring match (`str_contains`). OAuth parameters like `nonce`, `id_token`, `access_token`, `refresh_token` are not yet covered.
+- **Risk if modified**: Adding case sensitivity, switching to exact-match, or removing entries could leak OAuth codes or session IDs into event context.
+- **Review guidance**: Extend the keyword list before adding OAuth/SSO support.
 
----
-
-### [HOTSPOT-004] `collectContext()` — Server PID in Telemetry
-- **OWASP**: A09:2025 (Security Logging and Alerting Failures)
-- **CWE**: CWE-200 (Exposure of Sensitive Information)
+### [HOTSPOT-004] `collectContext()` — Server Metadata Disclosure
+- **OWASP**: A02:2025
+- **CWE**: CWE-200
 - **NIST CSF**: PR.DS
-- **Location**: `src/SOCWarden.php:252`
-- **Why sensitive**: `'pid' => getmypid()` sends the server process ID to the ingestor. In theory, a compromised ingestor or an attacker reading SDK telemetry could correlate PIDs across requests, map process usage patterns, or use them to craft targeted kill signals in some OS configurations.
-- **Risk if modified**: Expanding `collectContext()` with additional server identifiers (e.g., `/proc/self/cgroup` for container metadata) could increase server fingerprinting surface.
-- **Review guidance**: Consider whether PID is necessary in the telemetry schema. If the ingestor doesn't use it for enrichment, it can be safely removed.
+- **Location**: `src/SOCWarden.php:327-357`
+- **Why sensitive**: The context block sends `hostname`, PHP version string, and PID to the ingestor. In a multi-tenant SaaS environment, hostname can reveal internal server naming conventions.
+- **Risk if modified**: Adding `$_SERVER` contents without filtering could inadvertently capture sensitive environment variables.
+- **Review guidance**: Any addition to `collectContext()` must be reviewed against the principle of minimum necessary disclosure.
 
 ---
 
 ## 🧹 Code Smells
 
-### [SMELL-001] Test `setUp`/`tearDown` Cleaned Up Non-Existent Temp Files
-- **OWASP**: A06:2025 (Insecure Design)
-- **CWE**: CWE-1104
+### [SMELL-001] `trackData()` Validation Gap — Raw Array Bypasses Field Guards
+- **OWASP**: A06:2025
+- **CWE**: CWE-20
 - **NIST CSF**: GV.RM
-- **Location**: `tests/SOCWardenTest.php:17-32` (original)
-- **Pattern**: `setUp()` and `tearDown()` ran `glob(sys_get_temp_dir() . '/socwarden_*')` and `@unlink()`-ed matches. The old file-based backoff was replaced with in-memory state (per comments in the source), but the test cleanup was never removed. This dead code implies the old implementation is still present (it is not), causing confusion and adding noise to the test suite.
-- **Security implication**: Dead code referencing a replaced, previously-vulnerable subsystem (md5-based temp file backoff) implies the security fix might be incomplete to future reviewers.
-- **Fix applied**: Removed `setUp()`/`tearDown()` methods. Replaced with a comment explaining the backoff is in-memory.
+- **Location**: `src/SOCWarden.php:145-148`
+- **Pattern**: `trackData()` accepts a raw `array $data` with no validation. `track()` validates fields via `resolveNamedArgs()` which `trackData()` bypasses entirely. A raw `['actor_email' => 'bad-input']` passes through `buildPayload()` unchanged.
+- **Security implication**: Developers calling `trackData()` with unvalidated user input can bypass the email/IP/timestamp validation that `track()` enforces.
+- **Suggestion**: Either apply field-level validators inside `buildPayload()` (all call paths) or clearly document that callers of `trackData()` must pre-validate values. Consider adding a note to the `trackData()` PHPDoc.
 
----
-
-### [SMELL-002] `actorEmail` and `ip` Validation Inconsistency in `EventBuilder`
-- **OWASP**: A06:2025 (Insecure Design)
-- **CWE**: CWE-20 (Improper Input Validation)
-- **NIST CSF**: PR.DS
-- **Location**: `src/EventBuilder.php:60-67`
-- **Pattern**: `EventBuilder::ip()` sets the IP without validation (validation only happens in `SOCWarden::resolveNamedArgs()`), similarly for `actorEmail()`. A developer using `EventBuilder` might assume these fields are validated at set-time.
-- **Security implication**: Invalid IPs set via `EventBuilder` are silently dropped when `trackData()` calls `dispatch()`, which skips `resolveNamedArgs()` entirely — so the IP validation in `resolveNamedArgs()` does NOT apply to the builder path. The same applies to email.
-- **Suggestion**: Add validation directly in `EventBuilder::ip()` and `EventBuilder::actorEmail()`:
-  ```php
-  public function ip(string $ip): static
-  {
-      if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
-          $this->data['ip'] = $ip;
-      }
-      return $this;
-  }
-
-  public function actorEmail(string $email): static
-  {
-      if (filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
-          $this->data['actor_email'] = $email;
-      }
-      return $this;
-  }
-  ```
-
----
-
-## Positive Security Findings (Clean Areas)
-
-The following areas were specifically examined and found to be well-implemented:
-
-- **No `unserialize()`**: No PHP object injection vector exists anywhere in the SDK.
-- **No command execution**: No `exec()`, `shell_exec()`, `system()`, `passthru()`, or backtick usage.
-- **TLS verification enabled**: Guzzle defaults to `verify: true` (CA bundle verification). No override found.
-- **No hardcoded secrets**: No API keys, passwords, or tokens in source code.
-- **API key not in URLs**: Bearer token is in headers only, so it does not appear in server access logs.
-- **Authorization header capture blocked**: The middleware's `collectContext()` explicitly does NOT capture `Authorization`, `Cookie`, or other sensitive request headers. Only safe contextual headers are forwarded.
-- **Header spoofing removed**: A prior vulnerability (`X-SOCWarden-Context` header merging) was already fixed — the comment at `src/SOCWarden.php:268-270` confirms this.
-- **Event type validation**: Regex-validated against `^[a-z][a-z0-9]{0,29}(\.[a-z][a-z0-9_]{0,29}){1,3}$` before dispatch.
-- **IP validation**: `FILTER_VALIDATE_IP` enforced on caller-supplied IPs.
-- **Query string redaction**: Sensitive parameter names (token, key, password, secret, code, auth, session, csrf) are redacted before inclusion in telemetry.
-- **Dependency audit**: `composer audit` returned zero vulnerabilities on all production dependencies (guzzlehttp/guzzle 7.10.0, guzzlehttp/psr7 2.9.0, guzzlehttp/promises 2.3.0).
-- **No git-tracked secrets**: Git log search for password/secret strings found nothing of concern in tracked files.
+### [SMELL-002] PHPUnit `@dataProvider` Doc-comment Annotations — FIXED
+- **OWASP**: A03:2025
+- **CWE**: CWE-1035
+- **NIST CSF**: GV.SC
+- **Location**: `tests/ContractTest.php:86,108`, `tests/SOCWardenTest.php:138`
+- **Pattern**: Three test methods used the deprecated `@dataProvider` doc-comment form.
+- **Security implication**: Accumulating deprecation warnings masks new genuine issues; upgrading to PHPUnit 12 would silently break data-driven tests.
+- **Fix applied**: Replaced with `#[\PHPUnit\Framework\Attributes\DataProvider('...')]` PHP 8 attribute syntax.
 
 ---
 
 ## Recommendations Summary
 
-**Immediate (human attention required):**
+### Completed (Fixed in This Audit)
+1. **HIGH-001** SSRF via private IPs — `assertEndpointIsNotPrivate()` added with 8 new tests.
+2. **MEDIUM-001** EventBuilder validation parity — `actorEmail()`, `actor()` (email param), `ip()`, `timestamp()` now validate identically to `track()`, with 7 new tests.
+3. **MEDIUM-002** Connect timeout — `connect_timeout` added.
+4. **MEDIUM-003** Retry-After clamp — `min(..., BACKOFF_DURATION)` applied.
+5. **MEDIUM-004** Endpoint URL validation — scheme allowlist + `FILTER_VALIDATE_URL`.
+6. **LOW-001 through LOW-004** — `__debugInfo()`, email/timestamp/IP validation, PHPUnit attribute syntax.
 
-1. **[INFO-002 — Supply Chain]** Add `composer audit` to the CI workflow as a mandatory step. Even though no CVEs exist today, new advisories appear continuously and this prevents regression.
-2. **[SMELL-002 — Validation Gap]** Add IP and email validation directly in `EventBuilder::ip()` and `EventBuilder::actorEmail()`. Currently, events built via the fluent API bypass the validation in `resolveNamedArgs()`.
-3. **[GRAY-002 — Log Hygiene]** Change the `dispatch()` catch block to log only the HTTP status code, not the full `$e->getMessage()` which can include the response body.
-
-**Already fixed in this audit:**
-- `connect_timeout` added to Guzzle client configuration (MEDIUM-001)
-- `Retry-After` clamped to `BACKOFF_DURATION` maximum (MEDIUM-002)
-- Endpoint scheme validation enforced to HTTP/HTTPS only (MEDIUM-003)
-- `__debugInfo()` added to mask API key from var_dump output (LOW-001)
-- `actorEmail` validated with `FILTER_VALIDATE_EMAIL` (LOW-002)
-- Timestamp string validated via `DateTimeImmutable::createFromFormat` (LOW-003)
-- CI actions pinned to commit SHA digests (INFO-001)
-- Dead test setUp/tearDown code removed (SMELL-001)
+### Needs Human Attention
+1. **GRAY-001** Add optional client-side rate limiting (`maxEventsPerSecond`) to prevent event storms before the ingestor throttles.
+2. **SMELL-001** Apply `buildPayload()` field-level validators on all call paths (including `trackData()`), or document the pre-validation requirement explicitly.
+3. **HOTSPOT-003** Add `nonce`, `id_token`, `access_token`, `refresh_token` to the sensitive query param list before adding OAuth/SSO support.
+4. **A03:2025** Add `composer audit` to CI to catch new CVEs automatically.
 
 ---
 
@@ -397,20 +368,20 @@ The following areas were specifically examined and found to be well-implemented:
 
 | Aspect | Details |
 |--------|---------|
-| Phases executed | 1–5 (full mode) |
-| Frameworks detected | PHP 8.2+ (raw, no framework), GuzzleHttp/Guzzle 7, PSR-7, PSR-15 |
-| White-box categories | All 20 OWASP Top 10:2025 attack categories checked |
-| Gray-box testing | No routes/sessions/roles in SDK; 2 architectural observations noted |
-| Security hotspots | 4 flagged: query sanitization denylist, silent exception swallow, backoff state, PID in telemetry |
-| Code smells | 2 flagged: dead test cleanup code, EventBuilder validation gap |
+| Phases executed | 1-5 (full audit) |
+| Frameworks detected | PHP 8.4 (runtime), Guzzle 7.x (HTTP client), PSR-7/PSR-15 (interfaces) |
+| White-box categories | All 20 OWASP-mapped categories |
+| Gray-box testing | SDK consumer role; endpoint probing; field-level bypass analysis |
+| Security hotspots | 4 (backoff state, SSRF guard, query sanitization, context collection) |
+| Code smells | 2 (trackData validation gap, PHPUnit deprecations — latter fixed) |
 | Packs loaded | none |
-| Scope exclusions | none (.security-audit-ignore not present) |
-| Baseline comparison | none (.security-audit-baseline.json not present) |
+| Scope exclusions | vendor/ excluded from analysis |
+| Baseline comparison | no |
 | OWASP Top 10:2025 | 10/10 categories covered |
 | NIST CSF 2.0 | GV, ID, PR, DE functions covered |
-| CWE | 10 unique CWE IDs identified |
-| SANS/CWE Top 25 | 3/25 matched (CWE-20, CWE-918, CWE-400) |
-| ASVS 5.0 | 4/14 chapters with findings (V5, V9, V12, V14) |
+| CWE | 12 unique CWE IDs identified |
+| SANS/CWE Top 25 | 4/25 matched |
+| ASVS 5.0 | V5, V7, V9, V11, V12, V14 chapters checked |
 | Additional frameworks | PCI DSS 4.0.1, MITRE ATT&CK, SOC 2, ISO 27001:2022 |
 
 ---
