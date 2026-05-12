@@ -13,22 +13,7 @@ class SOCWardenTest extends TestCase
 {
     use MocksHTTPClient;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        // Clear any leftover backoff state from previous test runs
-        foreach (glob(sys_get_temp_dir() . '/socwarden_*') as $file) {
-            @unlink($file);
-        }
-    }
-
-    protected function tearDown(): void
-    {
-        parent::tearDown();
-        foreach (glob(sys_get_temp_dir() . '/socwarden_*') as $file) {
-            @unlink($file);
-        }
-    }
+    // Backoff state is in-memory; no setUp/tearDown temp-file cleanup needed.
 
     public function test_track_builds_correct_payload(): void
     {
@@ -237,5 +222,115 @@ class SOCWardenTest extends TestCase
 
         $body = json_decode((string) $history[0]['request']->getBody(), true);
         $this->assertSame('10.0.0.1', $body['ip']);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Security: __debugInfo hides API key
+    // -------------------------------------------------------------------------
+
+    public function test_debug_info_redacts_api_key(): void
+    {
+        $client = $this->makeClient([]);
+        $info   = $client->__debugInfo();
+
+        $this->assertSame('***REDACTED***', $info['apiKey']);
+        $this->assertArrayHasKey('endpoint', $info);
+        $this->assertArrayHasKey('timeout', $info);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Security: email validation
+    // -------------------------------------------------------------------------
+
+    public function test_invalid_actor_email_is_stripped(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+        $client->track('auth.login.success', actorEmail: 'not-an-email');
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('actor_email', $body);
+    }
+
+    public function test_valid_actor_email_is_kept(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+        $client->track('auth.login.success', actorEmail: 'alice@example.com');
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame('alice@example.com', $body['actor_email']);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Security: timestamp validation
+    // -------------------------------------------------------------------------
+
+    public function test_invalid_timestamp_string_is_stripped(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+        $client->track('auth.login.success', timestamp: 'not-a-date');
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertArrayNotHasKey('timestamp', $body);
+    }
+
+    public function test_valid_timestamp_string_is_kept(): void
+    {
+        $history = [];
+        $client  = $this->makeClient([new Response(202)], $history);
+        $client->track('auth.login.success', timestamp: '2026-03-18T10:30:00Z');
+
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        $this->assertSame('2026-03-18T10:30:00Z', $body['timestamp']);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Security: endpoint URL validation
+    // -------------------------------------------------------------------------
+
+    public function test_invalid_endpoint_url_throws(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new SOCWarden(apiKey: 'sk_test', endpoint: 'not-a-url');
+    }
+
+    public function test_endpoint_rejects_non_http_scheme(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        // ftp:// is a valid URL but not http/https — must be rejected
+        new SOCWarden(apiKey: 'sk_test', endpoint: 'ftp://ingest.example.com');
+    }
+
+    // -------------------------------------------------------------------------
+    //  Security: Retry-After clamped to BACKOFF_DURATION maximum
+    // -------------------------------------------------------------------------
+
+    public function test_retry_after_is_clamped_to_max_backoff(): void
+    {
+        // A compromised server returns an absurdly large Retry-After value.
+        // The SDK must clamp it so the backoff window is never longer than BACKOFF_DURATION.
+        $history = [];
+        $client  = $this->makeClient(
+            [new Response(429, ['Retry-After' => '999999999'], '')],
+            $history,
+        );
+
+        $client->track('auth.login.success');
+
+        // Only 1 request should have been made (the initial one that got 429)
+        $this->assertCount(1, $history);
+
+        $ref          = new \ReflectionClass(SOCWarden::class);
+        $backoffUntil = $ref->getProperty('backoffUntil');
+        $backoffUntil->setAccessible(true);
+
+        $maxBackoff    = $ref->getConstant('BACKOFF_DURATION');
+        $backoffValue  = $backoffUntil->getValue($client);
+
+        // backoffUntil should be at most now + BACKOFF_DURATION (3600s)
+        $this->assertLessThanOrEqual(time() + $maxBackoff + 1, $backoffValue);
+        $this->assertGreaterThan(time(), $backoffValue);
     }
 }

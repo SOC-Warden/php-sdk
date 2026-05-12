@@ -31,8 +31,8 @@ class SOCWarden
 
     /**
      * @param  string  $apiKey        Your SOCWarden API key
-     * @param  string  $endpoint      SOCWarden ingestor base URL (e.g. https://ingest.socwarden.com)
-     * @param  int     $timeout       HTTP timeout in seconds
+     * @param  string  $endpoint      SOCWarden ingestor base URL (e.g. https://ingestor.socwarden.com)
+     * @param  int     $timeout       Total HTTP timeout in seconds (transfer + connect)
      * @param  bool    $autoContext   Automatically collect server/request context
      * @param  ?Client $httpClient    Optional pre-configured HTTP client (for testing)
      */
@@ -43,8 +43,17 @@ class SOCWarden
         private bool $autoContext = true,
         ?Client $httpClient = null,
     ) {
+        // Validate endpoint is a well-formed HTTP/HTTPS URL before any use.
+        $normalised = rtrim($this->endpoint, '/');
+        $scheme     = strtolower((string) parse_url($normalised, PHP_URL_SCHEME));
+        if (! in_array($scheme, ['http', 'https'], true) || filter_var($normalised, FILTER_VALIDATE_URL) === false) {
+            throw new \InvalidArgumentException(
+                '[SOCWarden] Endpoint must be a valid HTTP or HTTPS URL (e.g. https://ingestor.socwarden.com).'
+            );
+        }
+
         // D2 FIX: Enforce HTTPS to prevent API key transmission in cleartext.
-        if (str_starts_with(rtrim($this->endpoint, '/'), 'http://')) {
+        if ($scheme !== 'https') {
             $env = getenv('APP_ENV') ?: getenv('SOCWARDEN_ENV') ?: '';
             if (strtolower($env) === 'production') {
                 throw new \InvalidArgumentException(
@@ -55,14 +64,33 @@ class SOCWarden
         }
 
         $this->http = $httpClient ?? new Client([
-            'base_uri' => rtrim($this->endpoint, '/'),
-            'timeout'  => $this->timeout,
-            'headers'  => [
+            'base_uri'        => $normalised,
+            // FIX: add connect_timeout separate from total timeout so that a slow DNS
+            // resolution or TCP handshake cannot block the caller indefinitely.
+            'connect_timeout' => min($this->timeout, 3),
+            'timeout'         => $this->timeout,
+            'headers'         => [
                 'Authorization' => 'Bearer ' . $this->apiKey,
                 'Content-Type'  => 'application/json',
                 'Accept'        => 'application/json',
             ],
         ]);
+    }
+
+    /**
+     * Hide the API key from var_dump / print_r output to prevent accidental
+     * exposure during debugging.
+     *
+     * @return array<string, mixed>
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'endpoint'    => $this->endpoint,
+            'apiKey'      => '***REDACTED***',
+            'timeout'     => $this->timeout,
+            'autoContext' => $this->autoContext,
+        ];
     }
 
     /**
@@ -162,8 +190,11 @@ class SOCWarden
         if ($actorId !== null) {
             $data['actor_id'] = $actorId;
         }
-        if ($actorEmail !== null) {
+        // FIX: Validate actor email format to avoid sending malformed data to the ingestor.
+        if ($actorEmail !== null && filter_var($actorEmail, FILTER_VALIDATE_EMAIL) !== false) {
             $data['actor_email'] = $actorEmail;
+        } elseif ($actorEmail !== null) {
+            error_log('[SOCWarden] Invalid actor email format, field dropped.');
         }
         if ($ip !== null && filter_var($ip, FILTER_VALIDATE_IP) !== false) {
             $data['ip'] = $ip;
@@ -175,9 +206,19 @@ class SOCWarden
             $data['metadata'] = $metadata;
         }
         if ($timestamp !== null) {
-            $data['timestamp'] = $timestamp instanceof \DateTimeInterface
-                ? $timestamp->format('c')
-                : $timestamp;
+            if ($timestamp instanceof \DateTimeInterface) {
+                $data['timestamp'] = $timestamp->format('c');
+            } else {
+                // FIX: Validate that a string timestamp parses as a valid date before sending.
+                $parsed = \DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $timestamp)
+                    ?: \DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s\Z', $timestamp)
+                    ?: false;
+                if ($parsed !== false) {
+                    $data['timestamp'] = $timestamp;
+                } else {
+                    error_log('[SOCWarden] Invalid timestamp format, field dropped. Use ISO 8601.');
+                }
+            }
         }
 
         // Resource
@@ -335,7 +376,12 @@ class SOCWarden
             }
 
             if ($response->getStatusCode() === 429) {
-                $retryAfter = (int) ($response->getHeaderLine('Retry-After') ?: self::BACKOFF_DURATION);
+                // FIX: Clamp the Retry-After value so a malicious/compromised server or network
+                // MitM cannot set an arbitrarily large backoff and permanently silence the SDK.
+                $retryAfter = min(
+                    (int) ($response->getHeaderLine('Retry-After') ?: self::BACKOFF_DURATION),
+                    self::BACKOFF_DURATION,
+                );
                 $this->backoffUntil = $now + $retryAfter;
                 error_log('[SOCWarden] Quota exceeded (429). Backing off for ' . $retryAfter . 's');
 

@@ -15,7 +15,7 @@ use SOCWarden\SOCWarden;
 
 $soc = new SOCWarden(
     apiKey:   'your-api-key',
-    endpoint: 'https://ingest.socwarden.com',
+    endpoint: 'https://ingestor.socwarden.com',
 );
 
 // Simple tracking with named arguments
@@ -69,7 +69,7 @@ use Slim\Factory\AppFactory;
 
 $soc = new SOCWarden(
     apiKey:   'your-api-key',
-    endpoint: 'https://ingest.socwarden.com',
+    endpoint: 'https://ingestor.socwarden.com',
 );
 
 $app = AppFactory::create();
